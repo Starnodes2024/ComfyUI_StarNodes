@@ -37,6 +37,7 @@ from ..ltx_video.star_video_sound_enricher import process_audio as _enrich_sound
 from ..misc.star_preview import apply_star_preview
 from .minimax_common import decode_audio, decode_still, run_sample
 from .minimax_common import decode_video as _decode_video
+from .star_minimax_piflow import apply_piflow, piflow_sigmas
 from .star_minimax_latent_upscaler import upscale_minimax_conditioning, upscale_video_latent_3d
 
 # ---------------------------------------------------------------------------
@@ -542,6 +543,8 @@ class StarMinimaxAllInOne(io.ComfyNode):
                                                      tooltip="Optional timed keyframe references from a 'Star Minimax Multiref Option' node - reference images/clips anchored at their start seconds on the output timeline, exactly like a chain of core 'Add Guide for MiniMax H3' nodes. Works in video and image mode; the guides are also carried into the upscale refine pass (resolution-matched)."),
                 io.Custom("STAR_MINIMAX_REMAKE").Input("remake_settings", optional=True,
                                                        tooltip="Optional Viggle-Remake mode from a '⭐ Star Minimax Remake Option' node - patches the swap/edit LoRA onto the model and runs the Viggle remake conditioning (source clip as <Video 1>, painted frames as <Picture N>, optional pins, source soundtrack kept). Video mode only; the node's own ref_image/ref_video/ref_audio inputs are then ignored."),
+                io.Custom("STAR_MINIMAX_PIFLOW").Input("piflow_settings", optional=True,
+                                                       tooltip="Optional pi-H3 DWD fast sampling from a '⭐ Star Minimax Pi-Flow Option' node - patches the DWD adapter onto the model, samples with the pi-Flow sigma schedule (euler) and decodes the video with the adapter's DWD pixel head instead of the video VAE. Video mode only; can be combined with remake_settings (the remake LoRA is applied on top)."),
                 io.Custom("STAR_PREVIEW").Input("preview", optional=True,
                                                 tooltip="Optional live sampling preview from a '⭐ Star Preview' node - while this node is sampling, an animated preview of the video latent is shown on the Star Preview node (fixed: 512 px, quality 80, 8 fps)."),
                 io.Autogrow.Input("ref_images", optional=True,
@@ -694,8 +697,8 @@ class StarMinimaxAllInOne(io.ComfyNode):
                 vae_name, audio_vae_name, audio_vae_precision, audio_vae_device, decode_video,
                 model_override=None, vae_override=None, sound_settings=None, sigmas=None, options=None,
                 ref_mod_settings=None, multiref_settings=None, preview=None,
-                remake_settings=None, ref_images=None, ref_videos=None, ref_video_audios=None,
-                ref_audios=None) -> io.NodeOutput:
+                remake_settings=None, piflow_settings=None, ref_images=None, ref_videos=None,
+                ref_video_audios=None, ref_audios=None) -> io.NodeOutput:
 
         audio_only = (megapixels == "audio only")
         if mode == "video" and not audio_only and float(megapixels) > 2.0:
@@ -703,6 +706,9 @@ class StarMinimaxAllInOne(io.ComfyNode):
                              "drop to 2.0 MP or less, or switch mode to 'image'.")
         if remake_settings is not None and mode != "video":
             raise ValueError("[Star Minimax AIO] remake_settings is video-only - "
+                             "switch mode to 'video'.")
+        if piflow_settings is not None and mode != "video":
+            raise ValueError("[Star Minimax AIO] piflow_settings is video-only - "
                              "switch mode to 'video'.")
 
         # 1. Resolution (ResolutionSelector, multiple = 32, optional image ratio match)
@@ -749,7 +755,15 @@ class StarMinimaxAllInOne(io.ComfyNode):
         audio_vae = (cls._load_audio_vae(audio_vae_name, audio_vae_precision, audio_vae_device)
                      if mode == "video" or has_audio_refs or audio_only else None)
 
-        # 2b. Viggle-Remake mode: patch the swap/edit LoRA onto the model
+        # 2b. Pi-Flow mode first: adapter patch + sigma shift + DWD pixel head
+        #     (decodes the final hidden states, no video VAE decode). Applied
+        #     BEFORE the remake LoRA so the remake deltas land on top of the
+        #     adapter's "set"-replaced weights instead of being dropped.
+        dwd_holder = None
+        if piflow_settings is not None:
+            model, dwd_holder = apply_piflow(model, piflow_settings)
+
+        # 2c. Viggle-Remake mode: patch the swap/edit LoRA onto the model
         #     (bypass-style patches, like LoraLoaderBypassModelOnly) and wrap it
         #     with the keyframe-release when pins are given.
         if remake_settings is not None:
@@ -818,10 +832,23 @@ class StarMinimaxAllInOne(io.ComfyNode):
             else:
                 logging.info("[Star Minimax AIO] custom sigmas, %d steps", sigmas.numel() - 1)
         if sigmas is None:
-            sigmas = cls._get_sigmas(model, scheduler, steps, denoise)
+            if piflow_settings is not None:
+                sigmas = piflow_sigmas(model.get_model_object("model_sampling"),
+                                       piflow_settings["steps"],
+                                       piflow_settings["min_raw_t"],
+                                       piflow_settings["max_raw_t"],
+                                       piflow_settings["final_step_size_scale"]).cpu()
+                logging.info("[Star Minimax AIO] pi-Flow schedule, %d steps (euler)",
+                             piflow_settings["steps"])
+            else:
+                sigmas = cls._get_sigmas(model, scheduler, steps, denoise)
+        if piflow_settings is not None and sampler_name != "euler":
+            logging.info("[Star Minimax AIO] pi-Flow uses the euler sampler "
+                         "('%s' ignored)", sampler_name)
         sample_model = apply_star_preview(model, preview) if preview is not None else model
-        samples = run_sample(sample_model, cond, latent, seed, sampler_name, sigmas,
-                             denoise_mask=remake_mask, noise=remake_noise)
+        samples = run_sample(sample_model, cond, latent, seed,
+                             "euler" if piflow_settings is not None else sampler_name,
+                             sigmas, denoise_mask=remake_mask, noise=remake_noise)
 
         # 4b. Optional second pass: latent upscale + refine (Star Minimax Latent Upscaler Option)
         samples_pass1 = samples
@@ -836,7 +863,16 @@ class StarMinimaxAllInOne(io.ComfyNode):
         #    image mode: single-frame still decode (5-frame group, keep pixel frame 3)
         #    decode_video off: skip the video VAE decode - latent + audio outputs only
         if decode_video:
-            images = decode_still(vae, samples) if mode == "image" else _decode_video(vae, samples)
+            if piflow_settings is not None and not piflow_settings.get("decode_with_vae") \
+                    and dwd_holder is not None and dwd_holder.pixels is not None:
+                images = dwd_holder.pixels.float()   # DWD head decode, no video VAE
+                logging.info("[Star Minimax AIO] video decoded with the DWD pixel "
+                             "head (%d frames)", images.shape[0])
+            else:
+                if piflow_settings is not None and not piflow_settings.get("decode_with_vae"):
+                    logging.warning("[Star Minimax AIO] no DWD pixels captured - "
+                                    "falling back to the video VAE decode")
+                images = decode_still(vae, samples) if mode == "image" else _decode_video(vae, samples)
             if remake_out is not None and images.shape[0] > remake_out:
                 images = images[:remake_out]   # drop the padded grid tail
         else:

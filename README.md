@@ -17,7 +17,7 @@
 
 *Starters • Samplers • Image tools • Qwen & Flux helpers • Video • PSD export • Wildcards • and much more*
 
-[![Version](https://img.shields.io/badge/version-3.6.4-blueviolet?style=for-the-badge)](#)
+[![Version](https://img.shields.io/badge/version-3.6.5-blueviolet?style=for-the-badge)](#)
 [![ComfyUI](https://img.shields.io/badge/ComfyUI-custom%20nodes-orange?style=for-the-badge)](#)
 [![License](https://img.shields.io/github/license/Starnodes2024/ComfyUI_StarNodes?style=for-the-badge)](LICENSE)
 [![GitHub](https://img.shields.io/badge/GitHub-Starnodes2024-black?style=for-the-badge&logo=github)](https://github.com/Starnodes2024/ComfyUI_StarNodes)
@@ -61,6 +61,12 @@ Each box can also enable **YOLO face detailing**: the sampler scans the finished
 ### 🆕 ⭐ Star Face Detailer
 
 **Standalone face enhancement and reference-based face swap, with no provider nodes.** Uses the local `face_yolov8s.pt` detector (downloaded once on first use) and installs `ultralytics` automatically if it is missing. Face crops are refined at 512px and pasted back with a soft elliptical mask. Connect an optional reference portrait for identity replacement using native **Fibo2**, **MOSS Image Edit**, or **Qwen Image 2.1** conditioning — including automatic handling of Qwen's RGBA VAE output.
+
+### 🆕 ⭐ Star Fast Face Swapper + ⭐ Star Fast Face Detailer
+
+**InsightFace-powered face swap and restore, fully self-contained — no ReActor dependency.** `buffalo_l` detection, INSwapper/ReSwapper swap models, and GFPGAN/GPEN/RestoreFormer/codeformer ONNX restore boost — all auto-downloaded on first use into the standard `models/` folders. Face-index lists, ordering, gender filters, `max_faces`, batch/video input, and ReActor-compatible saved face models (loads `models/faces` + `models/reactor/faces`, saves to `models/faces`). The Detailer restores faces in any image with FFHQ-aligned crops and soft paste-back — no diffusion pass needed.
+
+**GPU acceleration:** face nodes run on CPU by default (`device` widget: `cpu` / `gpu` / `auto`). For GPU, uninstall `onnxruntime` and install **`onnxruntime-directml`** (any DirectX 12 GPU) or **`onnxruntime-gpu`** (NVIDIA CUDA), then set `device` to `gpu` or `auto` — ~5–15× faster on batches and restore boost.
 
 ### 🆕 ⭐ The Builder Family — characters from dropdowns, zero typing
 
@@ -449,6 +455,8 @@ only the affected node is skipped, and ComfyUI tells you exactly what to install
 | `imageio-ffmpeg` | Video Loader / Compressor / Slideshow |
 | `requests`, `beautifulsoup4` | News Scraper |
 | `ollama` | Ollama Prompt Helper |
+| `insightface`, `onnx`, `onnxruntime` | Fast Face Swapper / Fast Face Detailer / Face Detailer buffalo & post-restore |
+| `onnxruntime-directml` / `onnxruntime-gpu` *(optional, manual)* | GPU acceleration for the face nodes — replaces `onnxruntime`, enables `device=gpu` |
 
 ---
 

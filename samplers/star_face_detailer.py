@@ -12,6 +12,8 @@ import shutil
 import sys
 import urllib.request
 
+import cv2
+import numpy as np
 import torch
 import torch.nn.functional as F
 
@@ -29,6 +31,16 @@ from comfy_extras.nodes_wevisone import WeVisOneDetect
 from nodes import CLIPTextEncode, common_ksampler
 
 from .star_regional_spatial_lora_canvas import _region_hooks
+
+try:
+    from ..image_tools import star_fast_face_swapper as _swap
+    from ..image_tools.star_fast_face_detailer import _align_face
+except Exception:
+    _swap = None
+
+
+def _insightface_ready():
+    return _swap is not None and _swap.onnxruntime is not None
 
 
 def _find_apply_star_preview():
@@ -61,6 +73,7 @@ WEVISONE_CLIPS = [
     "wevisone_vl_4b_bf16.safetensors",          # 9.0 GB - best quality
 ]
 DEFAULT_DETECTOR = WEVISONE_CLIPS[0]
+BUFFALO_DETECTOR = "buffalo_l (fast, faces only)"
 WEVISONE_CLIP_URL = "https://huggingface.co/Comfy-Org/WeVisOne-VL/resolve/main/text_encoders/{}"
 _WEVISONE_CACHE = {}
 _REFINER_CACHE = {}
@@ -85,7 +98,7 @@ REFINER_INSTRUCTION_TEXT_ONLY = (
 
 
 def _detector_choices():
-    return list(WEVISONE_CLIPS)
+    return [BUFFALO_DETECTOR] + list(WEVISONE_CLIPS)
 
 
 def _download_model(url, path, description):
@@ -189,8 +202,31 @@ def _detect_wevisone(image, query="face", encoder=DEFAULT_DETECTOR):
     return detections
 
 
+def _detect_buffalo(image):
+    # Dedicated face detector: ~50ms CPU per image (vs a multi-GB VL encoder)
+    # and the 106-point landmarks give a real face-oval matte for the paste mask.
+    bgr = _swap._tensor_to_bgr(image[0])
+    height, width = bgr.shape[:2]
+    detections = []
+    for face in _swap._analyze(bgr, device="auto"):
+        matte = None
+        if face.landmark_2d_106 is not None:
+            matte = np.zeros((height, width), np.float32)
+            hull = cv2.convexHull(np.asarray(face.landmark_2d_106, np.float32).reshape(-1, 1, 2))
+            cv2.fillConvexPoly(matte, hull.astype(np.int32), 1.0)
+            matte = torch.from_numpy(matte)
+        detections.append(([float(v) for v in face.bbox], float(face.det_score), matte))
+    logging.info(f"[Star Face Detailer] buffalo_l found {len(detections)} face(s)")
+    return detections
+
+
 def _detect(image, detector_model=DEFAULT_DETECTOR, query="face"):
-    if detector_model not in WEVISONE_CLIPS:
+    if detector_model == BUFFALO_DETECTOR:
+        if query == "face" and _insightface_ready():
+            return _detect_buffalo(image)
+        logging.info(f"[Star Face Detailer] buffalo_l only detects faces - using {DEFAULT_DETECTOR} for '{query}'")
+        detector_model = DEFAULT_DETECTOR
+    elif detector_model not in WEVISONE_CLIPS:
         # Workflows saved before the YOLO removal hold a YOLO file or the old
         # sentinel string here - fall back to the default WeVisOne encoder.
         logging.info(f"[Star Face Detailer] detector '{detector_model}' is no longer supported - using {DEFAULT_DETECTOR}")
@@ -368,11 +404,40 @@ def _detail_one(image, box, model, vae, positive, negative, seed, steps, cfg,
     return image
 
 
+def _restore_finish(image, detail_mask, model_name, visibility):
+    """GFPGAN/GPEN finishing pass on the already refined faces. A face is
+    restored only when its center lands inside the detail mask, so faces the
+    user skipped (via Star Multi Face Details) are left alone."""
+    bgr = _swap._tensor_to_bgr(image[0])
+    session = _swap._restore_session(model_name, "auto")
+    face_size = session.get_inputs()[0].shape[2]
+    if not isinstance(face_size, int) or face_size <= 0:
+        face_size = 512
+    height, width = detail_mask.shape
+    result, restored_count = bgr, 0
+    for face in _swap._analyze(bgr, device="auto"):
+        cx, cy = int((face.bbox[0] + face.bbox[2]) * 0.5), int((face.bbox[1] + face.bbox[3]) * 0.5)
+        if not (0 <= cy < height and 0 <= cx < width) or float(detail_mask[cy, cx]) <= 0.05:
+            continue
+        crop, M = _align_face(result, face.kps, face_size)
+        if crop is None:
+            continue
+        restored, _ = _swap._restore_face(crop, model_name, visibility, 0.5, "Bicubic", "auto")
+        result = _swap._paste_face(result, restored, M)
+        restored_count += 1
+    if restored_count:
+        out = _swap._bgr_to_tensor(result)
+        channels = min(out.shape[-1], image.shape[-1])
+        image[0, :, :, :channels] = out[:, :, :channels].to(image.dtype)
+        logging.info(f"[Star Face Detailer] {model_name} finish on {restored_count} face(s)")
+
+
 def detail_image(image, model, vae, positive, negative, seed, steps, cfg,
                  sampler_name, scheduler, denoise, detector_model=DEFAULT_DETECTOR,
                  guide_size=512, crop_factor=3.0, feather=16,
                  clip=None, prompt="", prompt_refiner=None, target="face", face_prompts=None,
-                 color_match=1.0, reference_mode=False, reference_image=None, negative_prompt=""):
+                 color_match=1.0, reference_mode=False, reference_image=None, negative_prompt="",
+                 post_restore="none", post_restore_visibility=1.0):
     image = image.clone()
     _b, height, width, _c = image.shape
     # Union of the soft ellipse masks of all detected faces (matches what is
@@ -424,6 +489,8 @@ def detail_image(image, model, vae, positive, negative, seed, steps, cfg,
                 denoise, guide_size, crop_factor, feather, seg=seg, color_match=color_match,
                 whole_color=reference_mode)
             detailed += 1
+        if post_restore != "none" and _insightface_ready():
+            _restore_finish(image[batch], mask[batch], post_restore, post_restore_visibility)
     logging.info(f"[Star Face Detailer] {detailed} {target} region(s) refined" if detailed else f"[Star Face Detailer] no {target} detected - image unchanged")
     return image, mask
 
@@ -509,11 +576,13 @@ class StarFaceDetailer:
             "optional": {
                 "refine_target": (REFINE_TARGETS, {"default": "face", "tooltip": "What to detect and refine. WeVisOne-VL understands arbitrary targets (faces, eyes, mouth, body, ...)."}),
                 "custom_target": ("STRING", {"default": "", "tooltip": "Used when refine_target = custom: a short noun phrase for WeVisOne-VL, e.g. 'hands', 'lips', 'tattoo', 'left eye'."}),
-                "detector_model": (_detector_choices(), {"default": DEFAULT_DETECTOR, "tooltip": "WeVisOne-VL encoder from models/text_encoders, used for detection and per-instance alpha mattes. 2B int8 (2.7 GB, default) is fastest; 4B int8 (4.9 GB) better; 4B bf16 (9.0 GB) best quality. A missing encoder is downloaded automatically from Comfy-Org/WeVisOne-VL on first use."}),
+                "detector_model": (_detector_choices(), {"default": DEFAULT_DETECTOR, "tooltip": "Detector for the refine loop. 'buffalo_l (fast, faces only)' uses insightface - ~50ms per image, no multi-GB encoder load, and its 106-point landmarks produce a face-oval paste mask that follows the real silhouette (target must be 'face'). The WeVisOne-VL encoders from models/text_encoders segment arbitrary targets (eyes, mouth, body, ...) with alpha mattes: 2B int8 (2.7 GB, default) is fastest; 4B int8 (4.9 GB) better; 4B bf16 (9.0 GB) best quality. Missing WeVisOne encoders download automatically on first use."}),
                 "guide_size": ("INT", {"default": 1024, "min": 0, "max": 2048, "step": 64, "tooltip": "Fixed refine resolution: every face crop is resized to this square size (small crops are upscaled), refined, then scaled back and pasted. 0 = auto (real crop size, 512-1024)."}),
                 "crop_factor": ("FLOAT", {"default": 1.0, "min": 0.5, "max": 4.0, "step": 0.1, "tooltip": "Size of the refined square = crop_factor x the detected face box. 1.0 = exactly the face box; higher = more surrounding context. Below 1.0 only the inner face area is refined - the blend transition stays inside the face, which can hide stubborn seams."}),
                 "feather": ("INT", {"default": 0, "min": 0, "max": 128, "step": 1, "tooltip": "Minimum feather of the paste mask in pixels. Scales up automatically with crop size (crop/16) to prevent seams on large images."}),
                 "color_match": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.05, "tooltip": "Per-channel mean/std color transfer before blending, anchoring the refined region to the original tonality. Normal refinement: statistics inside the face mask (keeps the original complexion). With reference_image connected: statistics over the whole crop including hair/background, harmonizing the swap's lighting without recoloring the new identity. 1.0 = full correction, 0.5 = half, 0 = off."}),
+                "post_restore": (_swap._restore_models() if _insightface_ready() else ["none"], {"default": "none", "tooltip": "Optional ONNX face-restore finish (GFPGAN/GPEN/RestoreFormer/codeformer from models/facerestore_models) applied to every refined face after sampling - recovers sharpness like ReActor's face boost. Only faces that were actually refined get restored (skip list respected). Requires insightface + onnxruntime."}),
+                "post_restore_visibility": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.05, "tooltip": "Blend of the post-restore face over the refined result. 1.0 = full restore; lower values keep more of the generated detail/identity."}),
                 "prompt_refiner": (["none"] + _refiner_files(), {"default": "none", "tooltip": "Optional per-face prompt refinement with any text encoder from models/text_encoders. VL encoders (Qwen3-VL, Qwen3.5, WeVisOne, Gemma...) look at each face crop and write a short prompt for that exact face combined with your prompt text; encoders without image support refine your prompt text only. The refined prompt overrides the positive conditioning per face and is printed to the console. The encoder stays loaded after first use. Ignored when reference_image is connected."}),
                 "face_prompts": ("STAR_FACE_PROMPTS", {"tooltip": "Optional ⭐ Star Multi Face Details: custom prompts for up to 5 faces/objects plus per-face skipping, matched in detection order (left to right, top to bottom). A slot's prompt overrides the general prompt for that face - and is also used as the user instructions for the prompt refiner when that is enabled. Empty slots fall back to the general prompt; skipped faces are left completely unrefined (and excluded from the mask output)."}),
                 "reference_image": ("IMAGE", {"tooltip": "Optional identity reference for Fibo2, MOSS Image Edit or Qwen Image 2.1. For Qwen 2.1 the detected face crop is sent to the model as image_1 and this reference as image_2, so prompts like 'give the person in image1 the face of the person in image2' work. Use a swap prompt and denoise 0.75-1.0 for face replacement."}),
@@ -532,7 +601,8 @@ class StarFaceDetailer:
                sampler_name, scheduler, denoise, detector_model=DEFAULT_DETECTOR,
                guide_size=512, crop_factor=3.0, feather=16, reference_image=None,
                positive=None, negative=None, preview=None, prompt_refiner="none",
-               refine_target="face", custom_target="", face_prompts=None, color_match=1.0):
+               refine_target="face", custom_target="", face_prompts=None, color_match=1.0,
+               post_restore="none", post_restore_visibility=1.0):
         target = custom_target.strip() if refine_target == "custom" else refine_target
         if not target:
             target = "face"
@@ -571,7 +641,9 @@ class StarFaceDetailer:
                             clip=clip, prompt=prompt, prompt_refiner=refiner, target=target,
                             face_prompts=face_prompts, color_match=color_match,
                             reference_mode=reference_image is not None,
-                            reference_image=reference_image, negative_prompt=negative_prompt)
+                            reference_image=reference_image, negative_prompt=negative_prompt,
+                            post_restore=post_restore,
+                            post_restore_visibility=post_restore_visibility)
 
 
 class StarMultiFaceDetails:

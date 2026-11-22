@@ -8,7 +8,10 @@ WeVisOne-VL guided refinement of faces and other regions. One VL pass detects ev
 
 ## Detection (`detector_model`)
 
-WeVisOne-VL encoder from `models/text_encoders` — no ultralytics, no external node packs:
+Two detector families:
+
+- **`buffalo_l (fast, faces only)`** — insightface's dedicated face detector: ~50 ms per image on CPU, no multi-GB encoder load, and its 106-point landmarks produce a **face-oval paste mask** that follows the real silhouette instead of the generic ellipse. Choose this when `refine_target` is `face` — it is faster and usually more accurate than the VL encoder for faces. Requires `insightface` + `onnxruntime` (in requirements.txt). Detection and post-restore pick the best available provider automatically (install `onnxruntime-gpu`/`onnxruntime-directml` to run them on GPU).
+- **WeVisOne-VL encoders** from `models/text_encoders` — segment arbitrary targets (eyes, mouth, body, custom) with per-instance alpha mattes:
 
 | Encoder | Size | Notes |
 |---|---|---|
@@ -30,6 +33,7 @@ A missing encoder is downloaded automatically from [Comfy-Org/WeVisOne-VL](https
 - **crop_factor** 1.0 (range 0.5–4.0) — exactly the face box. Below 1.0 only the inner face area is refined, keeping the blend transition inside the face (helps with stubborn seams)
 - **feather** 0 — minimum blend width, auto-scales with crop size
 - **color_match** 1.0 — per-channel mean/std color transfer before pasting, keeping the original skin tone/lighting. With `reference_image` it uses whole-crop statistics (harmonizes a swap without recoloring the new identity); 0 = off
+- **post_restore** — optional ONNX face-restore **finish** (`none`, GFPGANv1.3/v1.4, GPEN-BFR-512/1024/2048, RestoreFormer_PP, codeformer from `models/facerestore_models`): after sampling, every *refined* face gets one restore pass — the classic way to recover the sharpness the diffusion refine loses. Faces you skipped via Star Multi Face Details stay untouched. `post_restore_visibility` blends it (1.0 = full)
 
 ## Optional inputs
 

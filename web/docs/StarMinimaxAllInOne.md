@@ -98,6 +98,7 @@ models/vae/minimax_h3_audio_vae_fp32.safetensors
 | `ref_mod_settings` | REF_MOD_SETTINGS | optional — from a ⭐ Star Ref Mod Option node; appends RefMod reference blocks (ComfyUI-MiniMaxH3Mod pack, *Apply H3 RefMod* behavior) to the internal conditioning after the native references |
 | `multiref_settings` | MULTIREF_SETTINGS | optional — from a ⭐ Star Minimax Multiref Option node; anchors reference images/clips at their start seconds on the output timeline (core *Add Guide for MiniMax H3* behavior) |
 | `remake_settings` | STAR_MINIMAX_REMAKE | optional — from a ⭐ Star Minimax Remake Option node; Viggle-Remake mode — patches the swap/edit LoRA onto the model and runs the Viggle remake conditioning (source clip `<Video 1>`, painted frames `<Picture N>`, pins, kept soundtrack). Video mode only; the node's own `ref_*` inputs are then ignored |
+| `piflow_settings` | STAR_MINIMAX_PIFLOW | optional — from a ⭐ Star Minimax Pi-Flow Option node; pi-H3 DWD fast sampling — patches the DWD adapter onto the model, samples with the pi-Flow sigma schedule (euler) and decodes the video with the adapter's DWD pixel head instead of the video VAE. Video mode only; combinable with `remake_settings` (the remake LoRA is applied on top of the adapter) |
 | `ref_image_0…8` | IMAGE | up to 9 reference images, slots expand automatically when connected |
 | `ref_video_0…2` | IMAGE | up to 3 reference videos (frames @ 24 fps) |
 | `ref_video_audio_0…2` | AUDIO | soundtrack paired to the same-numbered reference video |

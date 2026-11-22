@@ -8,3 +8,10 @@ color-matcher
 imageio-ffmpeg
 ollama>=0.4.0
 ultralytics>=8.3.0,<9.0.0
+insightface>=0.7.3
+onnx>=1.14.0
+onnxruntime>=1.16.0
+# Optional GPU acceleration for the face nodes (device=gpu/auto) - install
+# ONE of these manually instead of plain onnxruntime (uninstall it first):
+#   onnxruntime-gpu        NVIDIA CUDA
+#   onnxruntime-directml   AMD / Intel / any DirectX 12 GPU (Windows)

@@ -32,6 +32,16 @@ Everything runs locally inside ComfyUI — no external API, no extra nodes.
   order (one draw per reference/keyframe latent first), so a seed reproduces
   the same video as `inference/sample.py` / the Viggle nodes.
 
+## RefMods instead of painted frames
+
+You can also run the remake **without any `ref_image`**: the node then builds
+the source-video-only conditioning (no `<Picture N>` segments), and reference
+blocks from a **⭐ Star Ref Mod Option** (connected to the AIO's
+`ref_mod_settings`) are appended to the DiT payload afterwards — the remake
+LoRA supplies motion/camera/structure, the refmod supplies the character or
+style reference. Write the prompt without `<Picture N>` labels in that mode
+(pins require painted frames and are unavailable without them).
+
 ## Inputs
 
 | Input | Type | Notes |

@@ -111,8 +111,10 @@ class StarMinimaxRemakeOption(io.ComfyNode):
             (ref_images or {}).items(),
             key=lambda kv: int(kv[0].rsplit("_", 1)[-1])) if v is not None]
         if not refs:
-            raise ValueError("[Star Minimax Remake Option] connect at least one "
-                             "ref_image (painted frame / character reference)")
+            logging.warning("[Star Minimax Remake Option] no ref_image connected - "
+                            "source-video-only remake. Character/style references can "
+                            "come from a Star Ref Mod Option (AIO ref_mod_settings); "
+                            "write the prompt without <Picture N> labels then.")
         pin_list = [int(p) for p in pins.replace(",", " ").split()]
         if pin_list and len(pin_list) != len(refs):
             raise ValueError(
