@@ -42,8 +42,7 @@ StarNodes. There is intentionally **no content/safety check**.
 
 ## Face models
 
-- **Loads** `.safetensors` face models from `models/reactor/faces` (your
-  existing ReActor library keeps working — the format is identical) and
+- **Loads** InsightFace-compatible `.safetensors` face models from
   `models/faces`.
 - **Saves** new face models to `models/faces` via `save_face_as`.
 - Face analysis is cached by image hash — re-running with the same source

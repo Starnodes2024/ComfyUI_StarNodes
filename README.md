@@ -64,7 +64,7 @@ Each box can also enable **YOLO face detailing**: the sampler scans the finished
 
 ### 🆕 ⭐ Star Fast Face Swapper + ⭐ Star Fast Face Detailer
 
-**InsightFace-powered face swap and restore, fully self-contained — no ReActor dependency.** `buffalo_l` detection, INSwapper/ReSwapper swap models, and GFPGAN/GPEN/RestoreFormer/codeformer ONNX restore boost — all auto-downloaded on first use into the standard `models/` folders. Face-index lists, ordering, gender filters, `max_faces`, batch/video input, and ReActor-compatible saved face models (loads `models/faces` + `models/reactor/faces`, saves to `models/faces`). The Detailer restores faces in any image with FFHQ-aligned crops and soft paste-back — no diffusion pass needed.
+**InsightFace-powered face swap and restore, fully self-contained.** `buffalo_l` detection, INSwapper/ReSwapper swap models, and GFPGAN/GPEN/RestoreFormer/codeformer ONNX restore boost — all auto-downloaded on first use into the standard `models/` folders. Face-index lists, ordering, gender filters, `max_faces`, batch/video input, and InsightFace-compatible `.safetensors` face models in `models/faces`. The Detailer restores faces in any image with FFHQ-aligned crops and soft paste-back — no diffusion pass needed.
 
 **GPU acceleration:** face nodes run on CPU by default (`device` widget: `cpu` / `gpu` / `auto`). For GPU, uninstall `onnxruntime` and install **`onnxruntime-directml`** (any DirectX 12 GPU) or **`onnxruntime-gpu`** (NVIDIA CUDA), then set `device` to `gpu` or `auto` — ~5–15× faster on batches and restore boost.
 

@@ -21,10 +21,7 @@ except ImportError:
 
 _MODELS_DIR = folder_paths.models_dir
 _INSIGHTFACE_DIR = os.path.join(_MODELS_DIR, "insightface")
-_FACE_MODEL_DIRS = (
-    os.path.join(_MODELS_DIR, "faces"),
-    os.path.join(_MODELS_DIR, "reactor", "faces"),
-)
+_FACE_MODEL_DIRS = (os.path.join(_MODELS_DIR, "faces"),)
 _HF_BASE = "https://huggingface.co/datasets/Gourieff/ReActor/resolve/main/models/"
 
 # known models -> (subdir under models/, (download urls))
