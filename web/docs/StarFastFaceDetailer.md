@@ -43,3 +43,5 @@ a soft blended mask. Shares its model cache with **⭐ Star Fast Face Swapper**.
   GPU) for GPU acceleration, then set `device` to `gpu` or `auto`.
 - For big images: `det_size` 1024 catches small faces; GPEN-1024/2048 gives
   more output resolution when faces are large.
+- **Licenses**: `buffalo_l` is InsightFace, non-commercial research only;
+  `codeformer`/`GPEN` non-commercial; `GFPGAN`/`RestoreFormer` Apache-2.0.

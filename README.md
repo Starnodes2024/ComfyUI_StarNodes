@@ -440,6 +440,17 @@ your canvas. Highlights include:
 
 ---
 
+## ⚖️ Model Licenses
+
+StarNodes code is MIT. **Models downloaded or detected by the face nodes keep their original licenses** — check yours before commercial use:
+
+| Model | License |
+|-------|---------|
+| `buffalo_l` detection pack, `inswapper_128(.fp16)` (InsightFace) | Non-commercial research only — commercial use requires a license from [insightface.ai](https://www.insightface.ai) |
+| `codeformer`, `GPEN-BFR` | Non-commercial |
+| `GFPGANv1.3/v1.4`, `RestoreFormer_PP` | Apache-2.0 — commercial use OK |
+| `reswapper_*` | See the source repository for terms |
+
 ## 📦 Dependencies
 
 Everything is listed in `requirements.txt` and installs automatically.

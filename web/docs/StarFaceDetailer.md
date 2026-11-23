@@ -46,3 +46,5 @@ A missing encoder is downloaded automatically from [Comfy-Org/WeVisOne-VL](https
 ## ⭐ Star Multi Face Details
 
 Companion node with 5 slots (detection order, left to right): `prompt_1–5`, `lora_1–5` + `strength_1–5`, `lora_search` (live dropdown filter), and `skip_faces` (e.g. `1, 3` to leave faces unrefined). Slot prompts also drive the prompt refiner individually. See `StarMultiFaceDetails.md`.
+
+**Licenses**: `buffalo_l` is an InsightFace model — non-commercial research only (commercial use requires an InsightFace license); `codeformer`/`GPEN` non-commercial; `GFPGAN`/`RestoreFormer` Apache-2.0.

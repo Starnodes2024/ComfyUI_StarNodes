@@ -48,6 +48,14 @@ StarNodes. There is intentionally **no content/safety check**.
 - Face analysis is cached by image hash — re-running with the same source
   image skips re-detection.
 
+## Licenses
+
+Downloaded models keep their original licenses: `buffalo_l` and
+`inswapper_128` are InsightFace models licensed for **non-commercial
+research only** (commercial use requires an InsightFace license);
+`codeformer`/`GPEN` are non-commercial; `GFPGAN`/`RestoreFormer` are
+Apache-2.0.
+
 ## Requirements
 
 `insightface`, `onnx` and `onnxruntime` were added to `requirements.txt`
