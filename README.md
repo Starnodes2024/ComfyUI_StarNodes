@@ -17,7 +17,7 @@
 
 *Starters • Samplers • Image tools • Qwen & Flux helpers • Video • PSD export • Wildcards • and much more*
 
-[![Version](https://img.shields.io/badge/version-3.6.5-blueviolet?style=for-the-badge)](#)
+[![Version](https://img.shields.io/badge/version-3.6.6-blueviolet?style=for-the-badge)](#)
 [![ComfyUI](https://img.shields.io/badge/ComfyUI-custom%20nodes-orange?style=for-the-badge)](#)
 [![License](https://img.shields.io/github/license/Starnodes2024/ComfyUI_StarNodes?style=for-the-badge)](LICENSE)
 [![GitHub](https://img.shields.io/badge/GitHub-Starnodes2024-black?style=for-the-badge&logo=github)](https://github.com/Starnodes2024/ComfyUI_StarNodes)
@@ -66,6 +66,8 @@ Each box can also enable **YOLO face detailing**: the sampler scans the finished
 
 **InsightFace-powered face swap and restore, fully self-contained.** `buffalo_l` detection, INSwapper/ReSwapper swap models, and GFPGAN/GPEN/RestoreFormer/codeformer ONNX restore boost — all auto-downloaded on first use into the standard `models/` folders. Face-index lists, ordering, gender filters, `max_faces`, batch/video input, and InsightFace-compatible `.safetensors` face models in `models/faces`. The Detailer restores faces in any image with FFHQ-aligned crops and soft paste-back — no diffusion pass needed.
 
+**⭐ Star Face Mixer** blends up to 4 identities — connected images or saved face models — by weight into one new face, and outputs it as a `reference_image` for the Face Detailer / identity-swap workflows.
+
 **GPU acceleration:** face nodes run on CPU by default (`device` widget: `cpu` / `gpu` / `auto`). For GPU, uninstall `onnxruntime` and install **`onnxruntime-directml`** (any DirectX 12 GPU) or **`onnxruntime-gpu`** (NVIDIA CUDA), then set `device` to `gpu` or `auto` — ~5–15× faster on batches and restore boost.
 
 ### 🆕 ⭐ The Builder Family — characters from dropdowns, zero typing
@@ -96,7 +98,7 @@ Each box can also enable **YOLO face detailing**: the sampler scans the finished
 **SD1.5 upscaling + refinement in one node.** Built-in LoRA support, tiled diffusion for low VRAM, and optional ControlNet tile guidance — a complete "make it big and beautiful" pipeline.
 
 ### 🆕 ⭐ Star Minimax All In One
-**The whole MiniMax H3 reference-to-video pipeline in a single node.** Models, text encoder and both VAEs load internally; feed reference images, videos and audios, then sample and decode video + audio — no sub-graph. Includes the new **2:1 (Panorama)** preset.
+**The whole MiniMax H3 reference-to-video pipeline in a single node.** Models, text encoder and both VAEs load internally; feed reference images, videos and audios, then sample and decode video + audio — no sub-graph. Includes the new **2:1 (Panorama)** preset. External model/VAE/CLIP overrides on dedicated inputs.
 
 ### 🆕 ⭐ Star Minimax Latent Upscaler + Option
 **Second-pass upscale + refine, no extra wiring.** The Option node plugs into the `options` input of ⭐ Star Minimax All In One: the pass-1 video latent is upscaled with a MiniMax H3 3D latent-upscaler model and refined in a short 3/4/5-step pass with the same conditioning, same seed — optionally with a turbo-LoRA-patched model on the node's `model` input, and a toggle for pass-1 or refined audio. The standalone twin does the same upscale + refine + decode in any workflow (connect latent, model, clip, both VAEs and a prompt).

@@ -92,6 +92,7 @@ models/vae/minimax_h3_audio_vae_fp32.safetensors
 | Connector | Type | Notes |
 |---|---|---|
 | `model_override` | MODEL | optional — when connected, the internal `diffusion_model` dropdown is ignored. Use it for sage-attention-patched or otherwise modified models. |
+| `clip_override` | CLIP | optional — any external text encoder (e.g. from a core Load CLIP node); when connected, the internal `clip_name`/`clip_type` widgets are ignored |
 | `sound_settings` | SOUND_SETTINGS | optional — from a ⭐ Star Video Sound Enricher Option node; the generated soundtrack is processed with these settings before it leaves the node. Ignored in `image` mode without audio |
 | `sigmas` | SIGMAS | optional — an exact sigma schedule for the main sampling pass, e.g. from a ⭐ Star Custom Sigmas node (or any SIGMAS output); overrides the `scheduler`, `steps` and `denoise` widgets |
 | `options` | UPSCALE_SETTINGS | optional — from a ⭐ Star Minimax Latent Upscaler Option node; runs a second-pass latent upscale + refine. Ignored when `megapixels` is `audio only` |

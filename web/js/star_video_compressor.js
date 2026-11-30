@@ -621,6 +621,16 @@ function applyCropToPreview(node) {
     box.style.height = Math.round(bh) + "px";
     box.style.position = "relative";
     box.style.overflow = "hidden";
+    // fit the widget height to the content: width is stable, so the box
+    // height derives from the aspect - no dead hole under small videos
+    const extra = (st.wrap.offsetHeight - st.mediaWrap.offsetHeight) ||
+                  (18 + TRIM_ROW_H + 26);
+    const want = Math.round(bh) + Math.round(extra);
+    if (st.widget && Math.abs((st.widget.computedHeight || 0) - want) > 4) {
+        st.widget.computedHeight = want;
+        st.widget.starContentH = want;
+        relayout(node);
+    }
     if (!r) {
         el.style.cssText = "";
         return;
@@ -888,8 +898,9 @@ function setupLoaderNode(node) {
     // minHeight fits stage+sliders exactly; no maxHeight cap, so the widget
     // absorbs extra space when the user expands the node (the stage grows
     // instead of leaving dead space below the progress bar).
+    widget.starContentH = LOADER_CONTENT_MIN_H;
     widget.computeLayoutSize = () => ({
-        minHeight: LOADER_CONTENT_MIN_H, minWidth: 220,
+        minHeight: widget.starContentH, minWidth: 220,
     });
     widget.computedHeight = LOADER_CONTENT_MIN_H;  // initial; the layout
     // system's free-space distribution keeps it in sync afterwards
@@ -986,6 +997,9 @@ app.registerExtension({
         const onResize = nodeType.prototype.onResize;
         nodeType.prototype.onResize = function (size) {
             onResize?.apply(this, arguments);
+            if (this.starLoader?.videoEl?.videoWidth) {
+                applyCropToPreview(this);
+            }
             const pb = this.starPreview;
             if (pb && pb.wrap) {
                 const el = pb.wrap.querySelector("video");

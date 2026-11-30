@@ -531,6 +531,8 @@ class StarMinimaxAllInOne(io.ComfyNode):
                                tooltip="Optional external MODEL (e.g. a sage-attention patched MiniMax H3). When connected, the internal diffusion_model dropdown is ignored."),
                 io.Vae.Input("vae_override", optional=True,
                              tooltip="Optional external VAE for video decoding. When connected, the internal vae_name dropdown is ignored."),
+                io.Clip.Input("clip_override", optional=True,
+                              tooltip="Optional external CLIP (e.g. from a core Load CLIP node or any custom encoder loader). When connected, the internal clip_name/clip_type widgets are ignored."),
                 io.Custom("SOUND_SETTINGS").Input("sound_settings", optional=True,
                                                   tooltip="Optional sound processing from a 'Star Video Sound Enricher Option' node - the generated soundtrack is cleaned up and enriched with these settings (at least 44.1 kHz, never downsampled) before it leaves the node. Ignored in image mode without audio."),
                 io.Sigmas.Input("sigmas", optional=True,
@@ -695,7 +697,7 @@ class StarMinimaxAllInOne(io.ComfyNode):
                 ref_image_size, seed, steps, sampler_name, scheduler, denoise,
                 diffusion_model, weight_dtype, clip_name, clip_type, clip_device,
                 vae_name, audio_vae_name, audio_vae_precision, audio_vae_device, decode_video,
-                model_override=None, vae_override=None, sound_settings=None, sigmas=None, options=None,
+                model_override=None, vae_override=None, clip_override=None, sound_settings=None, sigmas=None, options=None,
                 ref_mod_settings=None, multiref_settings=None, preview=None,
                 remake_settings=None, piflow_settings=None, ref_images=None, ref_videos=None,
                 ref_video_audios=None, ref_audios=None) -> io.NodeOutput:
@@ -743,7 +745,12 @@ class StarMinimaxAllInOne(io.ComfyNode):
                          "internal diffusion model '%s' ignored", diffusion_model)
         else:
             model = cls._load_model(diffusion_model, weight_dtype)
-        clip = cls._load_clip(clip_name, clip_type, clip_device)
+        if clip_override is not None:
+            clip = clip_override
+            logging.info("[Star Minimax AIO] using connected CLIP override; "
+                         "internal text encoder '%s' ignored", clip_name)
+        else:
+            clip = cls._load_clip(clip_name, clip_type, clip_device)
         if vae_override is not None:
             vae = vae_override
             logging.info("[Star Minimax AIO] using connected VAE override; "
