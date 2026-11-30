@@ -474,7 +474,7 @@ class StarKandinskyImageSR:
                 "image": ("IMAGE",),
                 "transformer": (_scan_transformers(), {"default": "kandinsky-sr/kandinsky_image_sr_2.0_bf16.safetensors", "tooltip": "ImageSR transformer in models/diffusion_models (subfolders scanned). bf16 = best quality, int8_convrot = less VRAM."}),
                 "vae": (_vae_files(), {"default": "ae.safetensors", "tooltip": "Must be the FLUX.1 VAE (ae.safetensors) - the pipeline is built around its 8x compression and 0.3611 scaling. The Kandinsky KVAE is a 3D video VAE and does NOT work here."}),
-                "scale": ([2, 1, 4], {"tooltip": "2x = upscale (default), 1x = no resize - pure refinement pass at native resolution, 4x = upscale."}),
+                "scale": ([2, 1, 4], {"tooltip": "2x = upscale (default), 1x = refinement at native resolution (internally runs the trained 2x pipeline, then downsamples back), 4x = upscale."}),
                 "creativity": ("INT", {"default": 4, "min": 0, "max": 8,
                                        "tooltip": "How much detail the model invents. 4 is the release default; 0 = most faithful, 8 = most creative."}),
                 "tile_batch_size": ("INT", {"default": 1, "min": 1, "max": 8,
@@ -501,8 +501,18 @@ class StarKandinskyImageSR:
         n = frames.shape[0]
         for i in range(n):
             print(f"[StarKandinskySR] frame {i + 1}/{n}, scale x{scale}, timestep {timestep}", flush=True)
-            results.append(_sr_one_image(model, vae_model, frames[i], scale, timestep,
-                                         int(tile_batch_size), device))
+            if scale == 1:
+                # refinement mode: the model is trained for 2x/4x degradation, so run the real
+                # 2x pipeline and downsample back - hallucinated noise averages out, detail stays
+                orig_h, orig_w = frames[i].shape[-2], frames[i].shape[-1]
+                up = _sr_one_image(model, vae_model, frames[i], 2, timestep,
+                                   int(tile_batch_size), device)
+                refined = F.interpolate(up.unsqueeze(0), size=(orig_h, orig_w),
+                                        mode="bicubic", align_corners=False, antialias=True)[0]
+                results.append(refined)
+            else:
+                results.append(_sr_one_image(model, vae_model, frames[i], scale, timestep,
+                                             int(tile_batch_size), device))
         out = torch.stack(results).permute(0, 2, 3, 1).clamp(0.0, 1.0)
         return (out,)
 
