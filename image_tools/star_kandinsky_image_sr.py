@@ -42,11 +42,21 @@ from diffusers.models.transformers.transformer_kandinsky import (
 
 
 class _BakedBlock(nn.Module):
-    """Kandinsky 5 visual block with the zero-text cross-attention baked into a table."""
+    """Kandinsky 5 visual block with the zero-text cross-attention baked into a table.
 
-    def __init__(self, model_dim: int, time_dim: int, ff_dim: int, head_dim: int, num_timesteps: int) -> None:
+    baked_modulation: the 28 Nov 2026 packaging pre-computes each block's (shift, scale, gate)
+    for attention and feed-forward into a per-timestep table [T, 6*model_dim] and drops the
+    modulation MLP; the earlier packaging keeps the MLP."""
+
+    def __init__(self, model_dim: int, time_dim: int, ff_dim: int, head_dim: int, num_timesteps: int,
+                 baked_modulation: bool = False) -> None:
         super().__init__()
-        self.visual_modulation = Kandinsky5Modulation(time_dim, model_dim, 9)
+        if baked_modulation:
+            self.visual_modulation = None
+            self.register_buffer("visual_modulation_table",
+                                 torch.zeros(num_timesteps, 6 * model_dim, dtype=torch.float32))
+        else:
+            self.visual_modulation = Kandinsky5Modulation(time_dim, model_dim, 9)
         self.self_attention_norm = nn.LayerNorm(model_dim, elementwise_affine=False)
         self.self_attention = Kandinsky5Attention(model_dim, head_dim)
         self.feed_forward_norm = nn.LayerNorm(model_dim, elementwise_affine=False)
@@ -54,10 +64,17 @@ class _BakedBlock(nn.Module):
         self.register_buffer("xattn_bias_table", torch.zeros(num_timesteps, model_dim, dtype=torch.float32))
 
     def forward(self, visual_embed, time_embed, rope, timestep_indices):
-        self_attn_params, _, ff_params = torch.chunk(
-            self.visual_modulation(time_embed).unsqueeze(dim=1), 3, dim=-1
-        )
-        shift, scale, gate = torch.chunk(self_attn_params, 3, dim=-1)
+        if self.visual_modulation is not None:
+            self_attn_params, _, ff_params = torch.chunk(
+                self.visual_modulation(time_embed).unsqueeze(dim=1), 3, dim=-1
+            )
+            shift, scale, gate = torch.chunk(self_attn_params, 3, dim=-1)
+            ff_shift, ff_scale, ff_gate = torch.chunk(ff_params, 3, dim=-1)
+        else:
+            rows = self.visual_modulation_table.index_select(0, timestep_indices)  # [B, 6*d]
+            parts = torch.chunk(rows, 6, dim=-1)
+            shift, scale, gate = (p.unsqueeze(1) for p in parts[:3])
+            ff_shift, ff_scale, ff_gate = (p.unsqueeze(1) for p in parts[3:])
         visual_out = (
             self.self_attention_norm(visual_embed.float()) * (scale.float() + 1.0) + shift.float()
         ).type_as(visual_embed)
@@ -67,12 +84,11 @@ class _BakedBlock(nn.Module):
         baked_bias = self.xattn_bias_table.index_select(0, timestep_indices).unsqueeze(1)
         visual_embed = (visual_embed.float() + baked_bias).type_as(visual_embed)
 
-        shift, scale, gate = torch.chunk(ff_params, 3, dim=-1)
         visual_out = (
-            self.feed_forward_norm(visual_embed.float()) * (scale.float() + 1.0) + shift.float()
+            self.feed_forward_norm(visual_embed.float()) * (ff_scale.float() + 1.0) + ff_shift.float()
         ).type_as(visual_embed)
         visual_out = self.feed_forward(visual_out)
-        return (visual_embed.float() + gate.float() * visual_out.float()).type_as(visual_embed)
+        return (visual_embed.float() + ff_gate.float() * visual_out.float()).type_as(visual_embed)
 
 
 class BakedImageSRTransformer(nn.Module):
@@ -90,6 +106,7 @@ class BakedImageSRTransformer(nn.Module):
         axes_dims=(32, 48, 48),
         baked_timesteps=(0.15, 0.244),
         baked_latent_size: int = 128,
+        baked_modulation: bool = False,
     ) -> None:
         super().__init__()
         head_dim = sum(axes_dims)
@@ -100,7 +117,7 @@ class BakedImageSRTransformer(nn.Module):
         self.visual_embeddings = Kandinsky5VisualEmbeddings(in_visual_dim, model_dim, patch_size)
         self.visual_rope_embeddings = Kandinsky5RoPE3D(tuple(axes_dims))
         self.visual_transformer_blocks = nn.ModuleList(
-            [_BakedBlock(model_dim, time_dim, ff_dim, head_dim, len(self.baked_timesteps))
+            [_BakedBlock(model_dim, time_dim, ff_dim, head_dim, len(self.baked_timesteps), baked_modulation)
              for _ in range(num_visual_blocks)]
         )
         self.out_layer = Kandinsky5OutLayer(model_dim, time_dim, out_visual_dim, tuple(patch_size))
@@ -171,6 +188,17 @@ CREATIVITY_TIMESTEPS = {
     1: (0.07, 0.086, 0.118, 0.134, 0.15, 0.18, 0.21, 0.27, 0.30),
     2: (0.07, 0.086, 0.118, 0.134, 0.15, 0.18, 0.21, 0.27, 0.30),
     4: (0.17, 0.1885, 0.207, 0.2255, 0.244, 0.278, 0.312, 0.346, 0.38),
+}
+
+# native 1x creativity ladder for the 28 Nov 2026 packaging (needs its x1 range 0.005-0.118)
+CREATIVITY_TIMESTEPS_X1 = (0.005, 0.015, 0.025, 0.035, 0.05, 0.07, 0.086, 0.1, 0.118)
+
+# baked timestep tables by row count: 19 = 25 Nov 2026 (x2/x4), 26 = 28 Nov 2026 (adds x1)
+KNOWN_TIMESTEPS = {
+    19: [0.07, 0.086, 0.1, 0.118, 0.134, 0.15, 0.17, 0.18, 0.1885, 0.207, 0.21, 0.2255, 0.244, 0.27, 0.278,
+         0.3, 0.312, 0.346, 0.38],
+    26: [0.005, 0.01, 0.015, 0.02, 0.025, 0.035, 0.05, 0.07, 0.086, 0.1, 0.118, 0.134, 0.15, 0.17, 0.18,
+         0.1885, 0.207, 0.21, 0.2255, 0.244, 0.27, 0.278, 0.3, 0.312, 0.346, 0.38],
 }
 
 VAE_SCALING = 0.3611
@@ -318,10 +346,19 @@ def _load_transformer(name: str, device: torch.device):
     with safe_open(path, framework="pt", device="cpu") as f:
         file_meta = dict(f.metadata() or {})
     arch = _json.loads(file_meta.get("architecture", "{}"))
-    timesteps = tuple(_json.loads(file_meta.get(
-        "baked_timesteps",
-        "[0.07, 0.086, 0.1, 0.118, 0.134, 0.15, 0.17, 0.18, 0.1885, 0.207, "
-        "0.21, 0.2255, 0.244, 0.27, 0.278, 0.3, 0.312, 0.346, 0.38]")))
+    # baked timestep tables by their row count: 19 = the 25 Nov 2026 packaging (x2/x4 only),
+    # 26 = the 28 Nov 2026 packaging (adds the x1 range 0.005-0.118). Metadata wins when present;
+    # the row count is the fallback for files whose metadata was stripped (the release's own files).
+    rows = int(sd["visual_transformer_blocks.0.xattn_bias_table"].shape[0])
+    if rows not in KNOWN_TIMESTEPS:
+        raise ValueError(
+            f"transformer has {rows} baked timesteps, which is neither known packaging "
+            f"(19: 25 Nov 2026, 26: 28 Nov 2026)")
+    timesteps = tuple(_json.loads(file_meta.get("baked_timesteps", "null")) or KNOWN_TIMESTEPS[rows])
+    if len(timesteps) != rows:
+        raise ValueError(f"baked_timesteps metadata ({len(timesteps)} entries) disagrees with the weights ({rows} rows)")
+    # the 28 Nov 2026 packaging bakes the modulation MLP into per-timestep tables and drops the MLP
+    baked_modulation = "visual_transformer_blocks.0.visual_modulation_table" in sd
     cfg = dict(
         in_visual_dim=16, out_visual_dim=16, time_dim=512, patch_size=(1, 2, 2),
         model_dim=2560, ff_dim=10240, num_visual_blocks=50, axes_dims=(32, 48, 48),
@@ -329,7 +366,12 @@ def _load_transformer(name: str, device: torch.device):
     )
     cfg.update({k: (tuple(v) if isinstance(v, list) else v) for k, v in arch.items() if k in cfg})
     cfg.pop("visual_cond", None)
-    model = BakedImageSRTransformer(baked_timesteps=timesteps, **cfg)
+    # the weights are authoritative: widths and depth come from the tensor shapes, which also
+    # covers files whose metadata was rewritten or stripped
+    cfg["model_dim"] = int(sd["visual_embeddings.in_layer.weight"].shape[0])
+    cfg["ff_dim"] = int(sd["visual_transformer_blocks.0.feed_forward.in_layer.weight"].shape[0])
+    cfg["num_visual_blocks"] = len({k.split(".")[1] for k in sd if k.startswith("visual_transformer_blocks.")})
+    model = BakedImageSRTransformer(baked_timesteps=timesteps, baked_modulation=baked_modulation, **cfg)
     missing, unexpected = model.load_state_dict(sd, strict=False)
     missing = [m for m in missing if not m.startswith("xattn") or "table" not in m]
     really_missing = [m for m in missing if "time_embed_table" not in m and "xattn_bias_table" not in m]
@@ -345,8 +387,15 @@ def _load_transformer(name: str, device: torch.device):
     model.time_embed_table.data = model.time_embed_table.data.float()
     for block in model.visual_transformer_blocks:
         block.xattn_bias_table.data = block.xattn_bias_table.data.float()
+        if getattr(block, "visual_modulation_table", None) is not None:
+            block.visual_modulation_table.data = block.visual_modulation_table.data.float()
+    # x1 only exists in the 28 Nov 2026 packaging: its table runs 0.005-0.118 and the low end
+    # is the marker (0.118 also appears in the x2 table, so it cannot identify x1 on its own)
+    model.has_x1 = min(model.baked_timesteps) <= 0.05 + 1e-6
     _CACHE[key] = model
-    print(f"[StarKandinskySR] transformer loaded: {name}")
+    print(f"[StarKandinskySR] transformer loaded: {name} "
+          f"({len(timesteps)} timesteps, {'baked modulation' if baked_modulation else 'modulation MLP'}"
+          f"{', x1' if model.has_x1 else ''})")
     return model
 
 
@@ -474,7 +523,7 @@ class StarKandinskyImageSR:
                 "image": ("IMAGE",),
                 "transformer": (_scan_transformers(), {"default": "kandinsky-sr/kandinsky_image_sr_2.0_bf16.safetensors", "tooltip": "ImageSR transformer in models/diffusion_models (subfolders scanned). bf16 = best quality, int8_convrot = less VRAM."}),
                 "vae": (_vae_files(), {"default": "ae.safetensors", "tooltip": "Must be the FLUX.1 VAE (ae.safetensors) - the pipeline is built around its 8x compression and 0.3611 scaling. The Kandinsky KVAE is a 3D video VAE and does NOT work here."}),
-                "scale": ([2, 1, 4], {"tooltip": "2x = upscale (default), 1x = refinement at native resolution (internally runs the trained 2x pipeline, then downsamples back), 4x = upscale."}),
+                "scale": (["2x", "1x", "1x HQ", "4x"], {"tooltip": "2x/4x = upscale. 1x = direct refinement at native resolution, no resizing. 1x HQ = refinement via the trained 2x pipeline, then downsampled back (slower, smoother). Use 1x HQ for weights trained for 2x/4x only; use plain 1x for weights natively trained for 1x."}),
                 "creativity": ("INT", {"default": 4, "min": 0, "max": 8,
                                        "tooltip": "How much detail the model invents. 4 is the release default; 0 = most faithful, 8 = most creative."}),
                 "tile_batch_size": ("INT", {"default": 1, "min": 1, "max": 8,
@@ -490,20 +539,31 @@ class StarKandinskyImageSR:
 
     def upscale(self, image, transformer, vae, scale, creativity, tile_batch_size):
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        scale = int(scale)
-        timestep = CREATIVITY_TIMESTEPS[scale][max(0, min(8, int(creativity)))]
+        scale_str = str(scale).lower().strip()
+        hq = scale_str == "1x hq"
+        scale = 4 if scale_str.startswith("4") else (1 if scale_str.startswith("1") else 2)
         model = _load_transformer(transformer, device)
         vae_model = _load_vae(vae, device)
+        # timestep ladder: native x1 values when the transformer has them (28 Nov 2026 packaging);
+        # otherwise 1x uses the x2 ladder, which every packaging bakes. 1x HQ is a real x2 run
+        # internally, so it always uses the x2 ladder.
+        if scale == 1 and not hq and getattr(model, "has_x1", False):
+            ladder = CREATIVITY_TIMESTEPS_X1
+        elif scale == 1:
+            ladder = CREATIVITY_TIMESTEPS[2]
+        else:
+            ladder = CREATIVITY_TIMESTEPS[scale]
+        timestep = ladder[max(0, min(8, int(creativity)))]
 
         # ComfyUI IMAGE: [B, H, W, C] in 0..1 - each batch entry is one frame/image
         frames = image.permute(0, 3, 1, 2)
         results = []
         n = frames.shape[0]
         for i in range(n):
-            print(f"[StarKandinskySR] frame {i + 1}/{n}, scale x{scale}, timestep {timestep}", flush=True)
-            if scale == 1:
-                # refinement mode: the model is trained for 2x/4x degradation, so run the real
-                # 2x pipeline and downsample back - hallucinated noise averages out, detail stays
+            print(f"[StarKandinskySR] frame {i + 1}/{n}, scale {scale_str}, timestep {timestep}", flush=True)
+            if scale == 1 and hq:
+                # HQ refinement: run the trained 2x pipeline and downsample back -
+                # hallucinated noise averages out, detail stays
                 orig_h, orig_w = frames[i].shape[-2], frames[i].shape[-1]
                 up = _sr_one_image(model, vae_model, frames[i], 2, timestep,
                                    int(tile_batch_size), device)
