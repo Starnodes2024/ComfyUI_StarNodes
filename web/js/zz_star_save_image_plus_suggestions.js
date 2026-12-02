@@ -1,4 +1,4 @@
-import { app } from "../../../../scripts/app.js";
+const { app } = window.comfyAPI.app;
 
 function isSameSuggestionItem(item, nodeName) {
 	if (typeof item === "string") return item === nodeName;

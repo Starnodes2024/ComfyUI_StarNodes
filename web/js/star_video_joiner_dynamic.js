@@ -1,7 +1,7 @@
 // Dynamic input handler for ⭐ Star Video Joiner
 // Grows/prunes image_N, video_N and audio_N input sockets independently,
 // up to MAX_PER_GROUP each. Same pattern as star_psd_saver_dynamic.js.
-import { app } from "../../../../scripts/app.js";
+const { app } = window.comfyAPI.app;
 
 const MAX_PER_GROUP = 20;
 const GROUPS = [

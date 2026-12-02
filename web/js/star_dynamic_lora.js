@@ -1,4 +1,4 @@
-import { app } from "../../../../scripts/app.js";
+const { app } = window.comfyAPI.app;
 
 // ---------------------------------------------------------------------------
 // Load the StarNodes V2 stylesheet (shared with the other DOM-panel nodes).

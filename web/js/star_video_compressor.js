@@ -1,4 +1,4 @@
-import { app } from "../../../../scripts/app.js";
+const { app } = window.comfyAPI.app;
 
 // Star Nodes video pack - frontend companion:
 //  1. compressor: inline <video> preview inside a placeholder box that
@@ -58,7 +58,7 @@ function ensureStyle() {
 .star-vp { width: 100%; height: 100%; padding: 2px 6px 4px 6px;
            box-sizing: border-box; overflow: hidden; position: relative;
            display: flex; flex-direction: column; }
-.star-vp-media { flex: 1 1 auto; min-height: 0; display: flex; }
+.star-vp-media { flex: 1 1 auto; min-height: 0; display: flex; overflow: hidden; }
 .star-vp-box { width: 100%; border-radius: 6px; overflow: hidden;
                background: #101018; border: 1px solid #2c2c3a; }
 .star-vp-empty { height: ${PREVIEW_PLACEHOLDER_H}px; display: flex;
@@ -405,9 +405,17 @@ function makeTrimRange(node) {
             startInput.value = v;
         }
         if (startW) startW.value = v;
-        applyMinimaxSnap(node);
         paintTrimRange(node);
         seekLoaderPreview(node, true, v);
+        node.graph?.setDirtyCanvas?.(true, true);
+    });
+    // snap once on release, not during the drag: re-snapping on every input
+    // event rewrites end_frame as start moves (the length leaves the 17n+5
+    // grid and the snap drops it by a whole 17-frame step), which feels like
+    // the end handle is fighting the drag
+    startInput.addEventListener("change", () => {
+        applyMinimaxSnap(node);
+        paintTrimRange(node);
         node.graph?.setDirtyCanvas?.(true, true);
     });
     endInput.addEventListener("input", () => {
@@ -520,7 +528,9 @@ function fillLoaderPreview(node, videoName) {
     });
     // show only the crop area if one is set (needs the video's real dims)
     el.addEventListener("loadedmetadata", () => applyCropToPreview(node));
-    relayout(node);
+    // the widget element's final size can settle after metadata - refit once more
+    setTimeout(() => node.starLoader && applyCropToPreview(node), 350);
+    relayoutLoader(node);
 }
 
 async function loadVideoInfo(node) {
@@ -601,6 +611,36 @@ function parseCropRect(node) {
 
 // Show the crop in the node's inline preview: the box takes the crop's
 // pixel aspect and the video is scaled + shifted so the crop rect fills it.
+// The preview stage is a fixed square: node width (capped at 1024) x the same
+// height, independent of the video's aspect. The video letterboxes inside it.
+// This breaks the circular resize dependency (box fit to stage -> widget fit
+// to box -> stage fit to widget) that made portrait videos overflow the node.
+function loaderStageSide(node) {
+    const w = Math.max(220, (node.size?.[0] ?? LOADER_MIN_WIDTH) - 50);
+    return Math.min(w, 1024);
+}
+
+function loaderContentH(node) {
+    return loaderStageSide(node) + 18 + TRIM_ROW_H + 26 + PREVIEW_PAD;
+}
+
+function relayoutLoader(node) {
+    const st = node?.starLoader;
+    if (!st?.widget || st.inRelayout) return;
+    const h = loaderContentH(node);
+    // only relayout on a real change: relayout() -> setSize() fires onResize,
+    // which calls back in here - an unconditional resize loops forever
+    if (Math.abs((st.widget.computedHeight || 0) - h) <= 2) return;
+    st.inRelayout = true;
+    try {
+        st.widget.computedHeight = h;
+        st.widget.starContentH = h;
+        relayout(node);
+    } finally {
+        st.inRelayout = false;
+    }
+}
+
 function applyCropToPreview(node) {
     const st = node.starLoader;
     const el = st?.videoEl;
@@ -621,16 +661,6 @@ function applyCropToPreview(node) {
     box.style.height = Math.round(bh) + "px";
     box.style.position = "relative";
     box.style.overflow = "hidden";
-    // fit the widget height to the content: width is stable, so the box
-    // height derives from the aspect - no dead hole under small videos
-    const extra = (st.wrap.offsetHeight - st.mediaWrap.offsetHeight) ||
-                  (18 + TRIM_ROW_H + 26);
-    const want = Math.round(bh) + Math.round(extra);
-    if (st.widget && Math.abs((st.widget.computedHeight || 0) - want) > 4) {
-        st.widget.computedHeight = want;
-        st.widget.starContentH = want;
-        relayout(node);
-    }
     if (!r) {
         el.style.cssText = "";
         return;
@@ -898,11 +928,11 @@ function setupLoaderNode(node) {
     // minHeight fits stage+sliders exactly; no maxHeight cap, so the widget
     // absorbs extra space when the user expands the node (the stage grows
     // instead of leaving dead space below the progress bar).
-    widget.starContentH = LOADER_CONTENT_MIN_H;
     widget.computeLayoutSize = () => ({
-        minHeight: widget.starContentH, minWidth: 220,
+        minHeight: widget.starContentH ?? loaderContentH(node), minWidth: 220,
     });
-    widget.computedHeight = LOADER_CONTENT_MIN_H;  // initial; the layout
+    widget.starContentH = loaderContentH(node);
+    widget.computedHeight = widget.starContentH;  // initial; the layout
     // system's free-space distribution keeps it in sync afterwards
     resetLoaderPreview(node);
 
@@ -929,11 +959,12 @@ function setupLoaderNode(node) {
     }
     updateCropBadge(node);
     relayout(node);
-    // make sure the 450px stage + range slider + progress bar all fit right away
+    // make sure the square stage + range slider + progress bar all fit right away
     if ((node.size?.[0] ?? 0) < LOADER_MIN_WIDTH) {
         node.setSize([LOADER_MIN_WIDTH, node.computeSize()[1]]);
         node.graph?.setDirtyCanvas?.(true, true);
     }
+    relayoutLoader(node);
     // workflows saved while the native preview still had layout space keep a
     // stale tall node size - re-fit once the frontend settles
     setTimeout(() => node.starLoader && relayout(node), 300);
@@ -1014,8 +1045,11 @@ app.registerExtension({
                     pb.widget.computedHeight = h + PREVIEW_PAD + (pb.extraH || 0);
                 }
             }
-            // refit the loader's cropped preview to the new stage size
-            if (this.starLoader) applyCropToPreview(this);
+            // refit the loader's square stage + cropped preview to the new size
+            if (this.starLoader) {
+                relayoutLoader(this);
+                applyCropToPreview(this);
+            }
         };
     },
 });

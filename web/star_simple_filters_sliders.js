@@ -1,6 +1,6 @@
 // Star Simple Filters - Temperature Slider
 // Custom gradient slider for temperature control
-import { app } from "../../scripts/app.js";
+const { app } = window.comfyAPI.app;
 
 class TemperatureSlider {
     constructor(node, widgetName, config = {}) {

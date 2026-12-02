@@ -1,5 +1,5 @@
 // Dynamic input handler for Star Grid Image Batcher
-import { app } from "../../../../scripts/app.js";
+const { app } = window.comfyAPI.app;
 
 function updateInputs(node) {
     console.log("[StarGridImageBatcherDynamic] updateInputs called", node?.title || node?.type);

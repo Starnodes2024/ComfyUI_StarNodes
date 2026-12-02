@@ -1,4 +1,4 @@
-import { app } from "../../../../scripts/app.js";
+const { app } = window.comfyAPI.app;
 
 // ---------------------------------------------------------------------------
 // Drag-link suggestions for the StarNodes sampler "options" connector.

@@ -1,4 +1,4 @@
-import { app } from "../../../../scripts/app.js";
+const { app } = window.comfyAPI.app;
 
 function getVideoUrl(meta) {
     if (!meta || !meta.filename) return "";

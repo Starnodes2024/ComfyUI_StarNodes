@@ -1,4 +1,4 @@
-import { app } from "../../../../scripts/app.js";
+const { app } = window.comfyAPI.app;
 
 // Star Slideshow Maker frontend companion:
 //  - grows image_1, image_2, image_3, ... sockets automatically

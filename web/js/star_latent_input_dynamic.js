@@ -1,6 +1,6 @@
 // Dynamic input handler for Star Latent Input (Dynamic)
 // Adds/removes latent/mask inputs as needed
-import { app } from "../../../../scripts/app.js";
+const { app } = window.comfyAPI.app;
 
 function updateInputs(node) {
     // Find all Latent inputs (with capital L and space)

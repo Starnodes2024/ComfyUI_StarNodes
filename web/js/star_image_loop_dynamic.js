@@ -1,6 +1,6 @@
 // Dynamic input handler for Star Image Loop
 // Adds/removes image inputs as needed for joining multiple panoramas
-import { app } from "../../../../scripts/app.js";
+const { app } = window.comfyAPI.app;
 
 function updateImageInputs(node) {
     console.log("[StarImageLoopDynamic] updateInputs called", node?.title || node?.type);

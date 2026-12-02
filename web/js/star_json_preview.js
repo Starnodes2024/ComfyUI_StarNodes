@@ -1,4 +1,4 @@
-import { app } from "../../../../scripts/app.js";
+const { app } = window.comfyAPI.app;
 
 // ===========================================================================
 //  ⭐ Star JSON Preview — collapsible JSON structure tree inside the node

@@ -1,4 +1,4 @@
-import { app } from "../../../../scripts/app.js";
+const { app } = window.comfyAPI.app;
 
 // Star Nodes — Fancy DOM progress bar for sampler / refiner nodes.
 //

@@ -1,4 +1,4 @@
-import { app } from "../../../../scripts/app.js";
+const { app } = window.comfyAPI.app;
 
 // Star Audio Loader — frontend companion.
 //  - "Load Audio" button probes the file via /starnodes/audio_loader/info

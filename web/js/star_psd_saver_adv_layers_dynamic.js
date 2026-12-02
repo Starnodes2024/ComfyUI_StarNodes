@@ -1,6 +1,6 @@
 // Dynamic input handler for ⭐ Star PSD Saver Adv. Layers
 // Based on working star_psd_saver_dynamic.js pattern
-import { app } from "../../../../scripts/app.js";
+const { app } = window.comfyAPI.app;
 
 const BLEND_MODES = [
     "normal", "dissolve", "darken", "multiply", "color_burn", "linear_burn",

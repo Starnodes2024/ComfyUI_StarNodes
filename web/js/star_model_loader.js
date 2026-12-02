@@ -2,7 +2,7 @@
 // The output sockets are fixed by the backend definition (one per slot,
 // None for unselected slots) - no frontend socket manipulation, so
 // workflow links survive saves and tab switches.
-import { app } from "../../../../scripts/app.js";
+const { app } = window.comfyAPI.app;
 
 const NONE = "(none)";
 

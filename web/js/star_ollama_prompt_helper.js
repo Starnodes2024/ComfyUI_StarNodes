@@ -1,4 +1,4 @@
-import { app } from "../../../../scripts/app.js";
+const { app } = window.comfyAPI.app;
 
 app.registerExtension({
     name: "starnodes.ollama_prompt_helper",

@@ -1,4 +1,4 @@
-import { app } from "../../../../scripts/app.js";
+const { app } = window.comfyAPI.app;
 
 // ⭐ Star Preview — live animated sampling preview for the StarNodes video
 // all-in-one nodes (LTXV / LTXV 2.5 / Minimax All In One).

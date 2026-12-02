@@ -315,6 +315,15 @@ _REF_SIZE_MP = {"none": None, "0.5 MP": 500_000, "1.0 MP": 1_000_000,
                 "1.5 MP": 1_500_000}
 
 
+def _ref_size_cap_px(ref_image_size):
+    """Encoded-area cap in pixels from the remake option's ref_image_size: a free
+    megapixel float (0 = uncapped), with the pre-float combo strings still
+    understood so old workflows keep working."""
+    if isinstance(ref_image_size, (int, float)):
+        return int(ref_image_size * 1_000_000) if ref_image_size > 0 else None
+    return _REF_SIZE_MP.get(ref_image_size)
+
+
 def _build_remake_conditioning(clip, vae, audio_vae, prompt, width, height, length,
                                source, refs, pins, source_audio, ref_image_size="none"):
     """Replica of Viggle's RemakeConditioning on the AIO canvas: the source clip
@@ -358,7 +367,7 @@ def _build_remake_conditioning(clip, vae, audio_vae, prompt, width, height, leng
     blocks = [{"kind": "video", "latent_t": z.shape[2], "latent_h": height // 16,
                "latent_w": width // 16, "ref_audio_t": 0, "latent": z, "audio_latent": None}]
     se = min(width, height)
-    cap_px = _REF_SIZE_MP.get(ref_image_size)
+    cap_px = _ref_size_cap_px(ref_image_size)
     for r in refs:
         r = r[:1, ..., :3]
         rh, rw = r.shape[1], r.shape[2]

@@ -69,16 +69,15 @@ class StarMinimaxRemakeOption(io.ComfyNode):
                                                   "image editor, or a character/style "
                                                   "reference."),
                                       prefix="ref_image_", min=0, max=4)),
-                io.Combo.Input("ref_image_size",
-                               options=["none", "0.5 MP", "1.0 MP", "1.5 MP"],
-                               default="1.0 MP",
-                               tooltip="Cap the reference images' size before "
-                                       "they are encoded (VRAM + ref tokens). "
-                                       "References are scaled to the canvas "
-                                       "short edge by default - 'none' keeps "
-                                       "that Viggle sizing, the MP options "
-                                       "bound the encoded area instead "
-                                       "(aspect preserved)."),
+                io.Float.Input("ref_image_size",
+                               default=0.5, min=0.0, max=24.0, step=0.1,
+                               tooltip="Cap the reference images' encoded size in "
+                                       "megapixels (VRAM + ref tokens), free in 0.1 "
+                                       "steps - 0.5 is a good default, go lower to "
+                                       "save VRAM or higher for sharper references. "
+                                       "0 = no cap: references are scaled to the "
+                                       "canvas short edge (the original Viggle "
+                                       "sizing). Aspect is always preserved."),
                 io.String.Input("pins", default="",
                                 tooltip="Optional: one output frame per reference "
                                         "image, e.g. '12, 190'. Each reference is then "
@@ -105,7 +104,7 @@ class StarMinimaxRemakeOption(io.ComfyNode):
 
     @classmethod
     def execute(cls, lora, lora_strength, source_video, ref_images=None,
-                ref_image_size="1.0 MP", pins="", keyframe_until=0.9,
+                ref_image_size=0.5, pins="", keyframe_until=0.9,
                 source_audio=None) -> io.NodeOutput:
         refs = [v for _name, v in sorted(
             (ref_images or {}).items(),

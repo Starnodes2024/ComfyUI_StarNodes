@@ -1,4 +1,4 @@
-import { app } from "../../../../scripts/app.js";
+const { app } = window.comfyAPI.app;
 
 // ===========================================================================
 //  ⭐ Star Prompt Preview — shows a connected string and lets the user edit

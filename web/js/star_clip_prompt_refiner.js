@@ -1,7 +1,7 @@
 // Dynamic image slots for Star CLIP Prompt Refiner:
 // connecting the last image slot adds a new one (max 4),
 // disconnecting removes trailing empty slots again.
-import { app } from "../../../../scripts/app.js";
+const { app } = window.comfyAPI.app;
 
 const MAX_IMAGES = 4;
 

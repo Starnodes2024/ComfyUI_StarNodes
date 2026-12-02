@@ -1,4 +1,4 @@
-import { app } from "../../../scripts/app.js";
+const { app } = window.comfyAPI.app;
 
 // Live search filter for the LoRA dropdowns of Star Multi Face Details.
 app.registerExtension({

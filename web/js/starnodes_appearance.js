@@ -1,6 +1,6 @@
-import { app } from "../../../../scripts/app.js";
-import { api } from "../../../../scripts/api.js";
-import { $el } from "../../../../scripts/ui.js";
+const { app } = window.comfyAPI.app;
+const { api } = window.comfyAPI.api;
+const { $el } = window.comfyAPI.ui;
 
 // Extension to apply custom colors to all StarNodes
 app.registerExtension({

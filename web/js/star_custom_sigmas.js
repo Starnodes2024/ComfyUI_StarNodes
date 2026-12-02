@@ -1,4 +1,4 @@
-import { app } from "../../../../scripts/app.js";
+const { app } = window.comfyAPI.app;
 
 // ---------------------------------------------------------------------------
 // ⭐ Star Custom Sigmas - preset <-> text field sync.

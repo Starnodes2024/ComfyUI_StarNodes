@@ -1,6 +1,6 @@
 // Dynamic input handler for Star Image Input (Dynamic)
 // Adds/removes image/mask inputs as needed
-import { app } from "../../../../scripts/app.js";
+const { app } = window.comfyAPI.app;
 
 function updateInputs(node) {
     // Find all Image inputs (with capital I and space)

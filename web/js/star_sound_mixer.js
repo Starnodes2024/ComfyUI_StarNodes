@@ -1,4 +1,4 @@
-import { app } from "../../../../scripts/app.js";
+const { app } = window.comfyAPI.app;
 
 // ─── Star Sound Mixer — DOM slider widgets for volume + start pause ─────────
 //

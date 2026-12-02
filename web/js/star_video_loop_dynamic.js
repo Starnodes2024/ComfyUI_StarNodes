@@ -1,6 +1,6 @@
 // Dynamic input handler for Star Video Loop
 // Adds/removes video inputs as needed for joining multiple videos
-import { app } from "../../../../scripts/app.js";
+const { app } = window.comfyAPI.app;
 
 function updateVideoInputs(node) {
     console.log("[StarVideoLoopDynamic] updateInputs called", node?.title || node?.type);

@@ -1,4 +1,4 @@
-import { app } from "../../../../scripts/app.js";
+const { app } = window.comfyAPI.app;
 
 // Extension to handle dynamic inputs for StarNodes
 app.registerExtension({

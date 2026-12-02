@@ -1,4 +1,4 @@
-import { app } from "../../../../scripts/app.js";
+const { app } = window.comfyAPI.app;
 
 // ⭐ Star Qwen2 Outpainter — draws a preview of the selected aspect ratio
 // inside the node. The red box is the canvas the node builds; the inner box is

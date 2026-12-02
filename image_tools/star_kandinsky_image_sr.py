@@ -333,11 +333,261 @@ def _dequantize_state_dict(sd: Dict[str, torch.Tensor],
     return out
 
 
+# ---------------------------------------------------------------------------
+# W4A8 ConvRot native runtime (adapted from kandinsky-image-sr's quantization.py, MIT)
+# ---------------------------------------------------------------------------
+# W4A8 ConvRot checkpoints pack the block projections as 4-bit weights (two nibbles
+# per int8 byte) decoded through a 16-entry codebook with per-group fp8 scales and
+# per-channel fp32 scales, activations quantized to int8 at runtime. Kept packed in
+# VRAM (~4x smaller than bf16) and run through comfy-kitchen's INT8 GEMM kernels.
+
+W4A8_FORMAT = "asym_w4a8_int8"
+_CONVROT_GROUP_SIZES = (4, 16, 64, 256, 1024)
+
+
+def _sniff_quant_format(path: str):
+    """The first comfy_quant marker of a quantized checkpoint as a dict, or None."""
+    import json as _json
+    from safetensors import safe_open
+    try:
+        with safe_open(path, framework="pt", device="cpu") as f:
+            keys = [k for k in f.keys() if k.endswith(".comfy_quant")]
+            if not keys:
+                return None
+            marker = f.get_tensor(keys[0])
+        return _json.loads(bytes(marker.flatten().tolist()))
+    except Exception:
+        return None
+
+
+def _has_comfy_kitchen() -> bool:
+    try:
+        import comfy_kitchen  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+class _ConvRotLinear(nn.Linear):
+    """Pin the fallback backend on torch builds without the CUDA 13 kernels
+    (mirrors the reference fallback in kandinsky-image-sr)."""
+
+    def forward(self, input: torch.Tensor) -> torch.Tensor:
+        from comfy_kitchen import registry
+        with registry.use_backend(self.backend):
+            return super().forward(input)
+
+
+def _keep_fp32_name(name: str) -> bool:
+    return any("modulation" in part or part in ("time_embed_table", "xattn_bias_table")
+               for part in name.split("."))
+
+
+def _read_convrot_weight(state, layer: str, value: torch.Tensor, shape, quant: dict,
+                         device: torch.device):
+    """Validate one ConvRot-quantized weight and wrap it for the quantized runtime.
+    W4A8 packs two 4-bit weight indices per int8 byte; int8_tensorwise keeps the
+    full-shape int8 weight with per-row fp32 scales."""
+    from comfy_kitchen.tensor import AsymW4A8Int8Layout, TensorWiseINT8Layout
+    n, k = shape
+    group = quant.get("convrot_groupsize", 256)
+    if (value.dtype != torch.int8 or quant.get("convrot") is not True
+            or type(group) is not int or group not in _CONVROT_GROUP_SIZES or k % group):
+        raise ValueError(f"invalid W4A8 ConvRot weight or rotation group for {layer}")
+    group_size = quant.get("group_size")
+    relative = state.get_tensor(f"{layer}.weight_s_rel")
+    channel = state.get_tensor(f"{layer}.weight_s_channel")
+    codebook = state.get_tensor(f"{layer}.weight_codebook")
+    if (value.shape != (n, k // 2)
+            or type(group_size) is not int or group_size < 4
+            or (16 % group_size and group_size % 16)
+            or k % 16 or k % group_size
+            or relative.shape != (n, k // group_size)
+            or relative.dtype not in (torch.float8_e4m3fn, torch.float32)
+            or channel.shape != (n,) or channel.dtype != torch.float32
+            or codebook.shape != (16,) or codebook.dtype != torch.float32
+            or not torch.isfinite(relative.float()).all()
+            or not ((channel > 0) & torch.isfinite(channel)).all()
+            or not torch.isfinite(codebook).all()):
+        raise ValueError(f"invalid W4A8 ConvRot weight or scales for {layer}")
+    params = AsymW4A8Int8Layout.Params(
+        scale=relative.to(device),
+        orig_dtype=torch.bfloat16,
+        orig_shape=tuple(shape),
+        s_channel=channel.to(device),
+        codebook=codebook.to(device),
+        group_size=group_size,
+        convrot_groupsize=group,
+    )
+    return value.to(device), "AsymW4A8Int8Layout", params
+
+
+def _read_int8_weight(state, layer, value, shape, group, device):
+    n, k = shape
+    scale = state.get_tensor(f"{layer}.weight_scale")
+    if (value.dtype != torch.int8
+            or value.shape != shape
+            or scale.dtype != torch.float32
+            or scale.shape not in ((n,), (n, 1))
+            or not ((scale > 0) & torch.isfinite(scale)).all()):
+        raise ValueError(f"invalid INT8 ConvRot weight or scales for {layer}")
+    from comfy_kitchen.tensor import TensorWiseINT8Layout
+    params = TensorWiseINT8Layout.Params(
+        scale=scale.reshape(-1, 1).to(device),
+        orig_dtype=torch.bfloat16,
+        orig_shape=tuple(shape),
+        convrot=True,
+        convrot_groupsize=group,
+    )
+    return value.to(device), "TensorWiseINT8Layout", params
+
+
+def _load_convrot_transformer(path: str, device: torch.device):
+    """Native ConvRot runtime (W4A8 or int8): the quantized weights stay packed in VRAM
+    and the block projections dispatch through comfy-kitchen's quantized GEMM kernels.
+    Requires comfy-kitchen (present in recent ComfyUI installations)."""
+    import json as _json
+    from safetensors import safe_open
+    try:
+        from comfy_kitchen import registry
+        from comfy_kitchen.tensor import QuantizedTensor
+    except ImportError as error:
+        raise ImportError(
+            "[StarKandinskySR] W4A8 ConvRot weights need the comfy-kitchen package for their "
+            "quantized runtime (shipped with recent ComfyUI). Alternatively use the bf16 or "
+            "int8 convrot transformer files.") from error
+    try:
+        from accelerate import init_empty_weights
+    except ImportError as error:
+        raise ImportError("[StarKandinskySR] W4A8 ConvRot loading needs the accelerate package") from error
+
+    with safe_open(path, framework="pt", device="cpu") as state:
+        file_meta = dict(state.metadata() or {})
+        keys = set(state.keys())
+
+        # config: the official file carries the diffusers transformer config; the shape-derived
+        # fallback covers stripped metadata like everywhere else in this loader
+        meta_cfg = _json.loads(file_meta.get("kandinsky-imagesr.transformer_config", "{}"))
+        if "visual_transformer_blocks.0.xattn_bias_table" not in keys:
+            raise ValueError("transformer checkpoint missing the baked xattn bias table")
+        rows = state.get_slice("visual_transformer_blocks.0.xattn_bias_table").get_shape()[0]
+        if rows not in KNOWN_TIMESTEPS:
+            raise ValueError(
+                f"transformer has {rows} baked timesteps, which is neither known packaging "
+                f"(19: 25 Nov 2026, 26: 28 Nov 2026)")
+        timesteps = tuple(meta_cfg.get("baked_timesteps") or KNOWN_TIMESTEPS[rows])
+        if len(timesteps) != rows:
+            raise ValueError("baked_timesteps metadata disagrees with the weights")
+        baked_modulation = bool(meta_cfg.get("baked_visual_modulation",
+                                "visual_transformer_blocks.0.visual_modulation_table" in keys))
+        cfg = dict(
+            in_visual_dim=16, out_visual_dim=16, time_dim=512, patch_size=(1, 2, 2),
+            model_dim=2560, ff_dim=10240, num_visual_blocks=50, axes_dims=(32, 48, 48),
+            baked_latent_size=128,
+        )
+        cfg.update({k: (tuple(v) if isinstance(v, list) else v)
+                    for k, v in meta_cfg.items() if k in cfg})
+        cfg["model_dim"] = state.get_slice("visual_embeddings.in_layer.weight").get_shape()[0]
+        cfg["ff_dim"] = state.get_slice("visual_transformer_blocks.0.feed_forward.in_layer.weight").get_shape()[0]
+        cfg["num_visual_blocks"] = len({k.split(".")[1] for k in keys
+                                        if k.startswith("visual_transformer_blocks.")})
+
+        # quantized layers and their per-layer metadata
+        layers = {}
+        for key in keys:
+            if not key.endswith(".comfy_quant"):
+                continue
+            layer = key[:-len(".comfy_quant")]
+            marker = state.get_tensor(key)
+            if marker.dtype != torch.uint8 or marker.ndim != 1 or marker.numel() > 4096:
+                raise ValueError(f"invalid ConvRot metadata for {layer}")
+            quant = _json.loads(bytes(marker.tolist()))
+            if quant.get("format") not in (W4A8_FORMAT, "int8_tensorwise"):
+                raise ValueError(
+                    f"unsupported quantization format {quant.get('format')!r} on {layer}")
+            if quant.get("convrot") is not True:
+                raise ValueError(f"{layer} is quantized without the ConvRot rotation - "
+                                 "use the bf16 weights or a convrot checkpoint")
+            layers[f"{layer}.weight"] = quant
+        if not layers:
+            raise ValueError("no quantized layers found in the checkpoint")
+        fmts = {q["format"] for q in layers.values()}
+        if len(fmts) > 1:
+            raise ValueError(f"mixed quantization formats in one checkpoint: {sorted(fmts)}")
+
+        with init_empty_weights(include_buffers=False):
+            model = BakedImageSRTransformer(baked_timesteps=timesteps,
+                                            baked_modulation=baked_modulation, **cfg)
+        expected = model.state_dict()
+
+        # torch cu12x builds lack the CUDA 13 kernels: pin the reference backend on
+        # those layers (on cu13+ the fast native path is used, no wrapper needed)
+        cuda_version = torch.version.cuda
+        use_reference = bool(cuda_version and int(cuda_version.split(".")[0]) < 13
+                             and registry.is_available("cuda"))
+
+        tensors = {}
+        for name, reference in expected.items():
+            if name in layers:
+                layer = name[:-len(".weight")]
+                quant = layers[name]
+                value = state.get_tensor(name)
+                if quant["format"] == W4A8_FORMAT:
+                    data, layout, params = _read_convrot_weight(state, layer, value, reference.shape,
+                                                                quant, device)
+                else:
+                    group = quant.get("convrot_groupsize", 256)
+                    if (type(group) is not int or group not in _CONVROT_GROUP_SIZES
+                            or reference.shape[1] % group):
+                        raise ValueError(f"invalid INT8 ConvRot rotation group for {layer}")
+                    data, layout, params = _read_int8_weight(state, layer, value,
+                                                             tuple(reference.shape), group, device)
+                tensors[name] = nn.Parameter(QuantizedTensor(data, layout, params),
+                                             requires_grad=False)
+                if use_reference and device.type == "cuda":
+                    backend = ("triton" if registry.is_available("triton") else "eager")
+                    linear = model.get_submodule(layer)
+                    replacement = _ConvRotLinear(
+                        linear.in_features, linear.out_features,
+                        bias=linear.bias is not None, device="meta")
+                    replacement.backend = backend
+                    model.set_submodule(layer, replacement)
+            else:
+                if name not in keys:
+                    raise ValueError(f"transformer checkpoint missing key {name}")
+                value = state.get_tensor(name)
+                if value.shape != reference.shape:
+                    raise ValueError(f"unexpected tensor shape for {name}: "
+                                     f"{tuple(value.shape)} vs {tuple(reference.shape)}")
+                tensors[name] = value.to(device=device,
+                                         dtype=torch.float32 if _keep_fp32_name(name) else torch.bfloat16)
+
+        model.load_state_dict(tensors, strict=True, assign=True)
+
+    model = model.to(device=device).eval().requires_grad_(False)
+    model.has_x1 = min(model.baked_timesteps) <= 0.05 + 1e-6
+    fmt_label = "W4A8" if fmts == {W4A8_FORMAT} else "INT8"
+    print(f"[StarKandinskySR] transformer loaded: {os.path.basename(path)} "
+          f"({fmt_label} ConvRot quantized runtime, {len(timesteps)} timesteps, "
+          f"{'baked modulation' if baked_modulation else 'modulation MLP'}"
+          f"{', x1' if model.has_x1 else ''})")
+    return model
+
+
 def _load_transformer(name: str, device: torch.device):
     key = f"transformer:{name}"
     if key in _CACHE:
         return _CACHE[key]
     path = _find_file("diffusion_models", name)
+    quant_meta = _sniff_quant_format(path)
+    if quant_meta and quant_meta.get("convrot") is True:
+        fmt = quant_meta.get("format")
+        if fmt in (W4A8_FORMAT, "int8_tensorwise"):
+            if fmt == W4A8_FORMAT or _has_comfy_kitchen():
+                model = _load_convrot_transformer(path, device)
+                _CACHE[key] = model
+                return model
+            # int8 without comfy-kitchen: the dequantize path below still runs it
     sd = comfy.utils.load_torch_file(path, safe_load=True)
     sd = _dequantize_state_dict(sd, device)
     # architecture + baked timesteps travel in the converted file's metadata
@@ -556,6 +806,11 @@ class StarKandinskyImageSR:
         timestep = ladder[max(0, min(8, int(creativity)))]
 
         # ComfyUI IMAGE: [B, H, W, C] in 0..1 - each batch entry is one frame/image
+        # the VAE is strictly 3-channel: drop alpha, broadcast grayscale
+        if image.shape[-1] == 4:
+            image = image[..., :3]
+        elif image.shape[-1] == 1:
+            image = image.repeat(1, 1, 1, 3)
         frames = image.permute(0, 3, 1, 2)
         results = []
         n = frames.shape[0]
