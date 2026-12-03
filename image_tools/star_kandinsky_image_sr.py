@@ -242,6 +242,10 @@ def _scan_transformers() -> List[str]:
                     found.append(rel.replace(os.sep, "/"))
     try:
         for fn in folder_paths.get_filename_list("diffusion_models"):
+            # normalize the same way as the walk above: on Windows folder_paths
+            # reports backslash separators, which otherwise defeat the dedup and
+            # every file shows up twice in the dropdown
+            fn = fn.replace(os.sep, "/")
             if "image_sr" in fn.lower() and fn not in found:
                 found.append(fn)
     except Exception:
