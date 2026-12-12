@@ -32,8 +32,9 @@ class StarImageLoader1by1:
             }
         }
 
-    RETURN_TYPES = ("IMAGE", "MASK", "STRING", "INT", "INT", "INT", "STRING")
-    RETURN_NAMES = ("image", "mask", "image_path", "current_index", "total_images", "remaining_images", "caption")
+    RETURN_TYPES = ("IMAGE", "MASK", "STRING", "INT", "INT", "INT", "STRING", "STRING")
+    RETURN_NAMES = ("image", "mask", "image_path", "current_index", "total_images", "remaining_images", 
+                    "file_name", "caption")
     FUNCTION = "load_next_image"
     CATEGORY = "⭐StarNodes/Image And Latent"
     
@@ -125,7 +126,8 @@ class StarImageLoader1by1:
         except Exception as e:
             raise RuntimeError(f"Error loading image '{image_path}': {str(e)}")
     
-    def load_next_image(self, folder, reset_counter=False, include_subfolders=False, sort_by="name", reverse_order=False):
+    def load_next_image(self, folder, reset_counter=False, include_subfolders=False, sort_by="name", 
+                        reverse_order=False):
         """Load the next image in sequence."""
         if not folder:
             raise ValueError("Folder path cannot be empty")
@@ -149,6 +151,7 @@ class StarImageLoader1by1:
         
         # Load the image
         image, mask = self.load_image(current_image_path)
+        file_name = os.path.split(current_image_path)[-1]
         
         # Load a matching .txt sidecar (e.g. a LoRA caption saved by Star Save Image+)
         caption = ""
@@ -173,7 +176,7 @@ class StarImageLoader1by1:
         if remaining_images < 0:
             remaining_images = 0
         
-        return (image, mask, current_image_path, counter, total_images, remaining_images, caption)
+        return (image, mask, current_image_path, counter, total_images, remaining_images, file_name, caption)
     
     @classmethod
     def IS_CHANGED(s, folder, reset_counter=False, include_subfolders=False, sort_by="name", reverse_order=False):
